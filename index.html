@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>CassaVision — CropNet Classifier</title>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet"/>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #060d06;
+      --card:      #0d160d;
+      --card2:     #122012;
+      --border:    #1e301e;
+      --green:     #5ef77a;
+      --green-d:   #27a843;
+      --red:       #ff6b6b;
+      --orange:    #ff9f43;
+      --yellow:    #ffd32a;
+      --purple:    #d39ff8;
+      --text:      #dff5e1;
+      --muted:     #4a6b4c;
+      --font-h:    'Syne', sans-serif;
+      --font-b:    'Inter', sans-serif;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-b);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* noise overlay */
+    body::after {
+      content: '';
+      position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.04'/%3E%3C/svg%3E");
+      background-size: 200px;
+      opacity: .4;
+    }
+
+    /* glow blobs */
+    .blob {
+      position: fixed; border-radius: 50%; filter: blur(120px);
+      pointer-events: none; z-index: 0; opacity: .12;
+    }
+    .blob-1 { width: 500px; height: 400px; background: #1a6b2a; top: -100px; left: -100px; }
+    .blob-2 { width: 400px; height: 400px; background: #0d3d1a; bottom: 0; right: -80px; }
+
+    /* ── Header ── */
+    header {
+      position: relative; z-index: 10;
+      padding: 2rem 3rem;
+      display: flex; align-items: center; gap: 1rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .logo {
+      font-family: var(--font-h); font-size: 1.6rem; font-weight: 800;
+      letter-spacing: -.02em;
+    }
+    .logo em { font-style: normal; color: var(--green); }
+    .badge {
+      background: rgba(94,247,122,.08); border: 1px solid rgba(94,247,122,.2);
+      color: var(--green); font-size: .7rem; font-weight: 600;
+      letter-spacing: .1em; text-transform: uppercase;
+      padding: .25rem .7rem; border-radius: 99px;
+    }
+    .header-right {
+      margin-left: auto; display: flex; gap: .8rem; align-items: center;
+    }
+
+    /* status pills */
+    .pill {
+      display: flex; align-items: center; gap: .4rem;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 99px; padding: .3rem .85rem;
+      font-size: .75rem; color: var(--muted);
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+    .dot.on  { background: var(--green); box-shadow: 0 0 8px var(--green); animation: blink 2s infinite; }
+    .dot.off { background: var(--red); }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.35} }
+
+    /* ── Layout ── */
+    .page {
+      position: relative; z-index: 5;
+      max-width: 1160px; margin: 0 auto;
+      padding: 2.5rem 2rem 6rem;
+    }
+
+    .hero { text-align: center; padding: 1rem 0 2.5rem; }
+    .hero h1 {
+      font-family: var(--font-h); font-size: clamp(2rem, 4.5vw, 3.6rem);
+      font-weight: 800; line-height: 1.05; margin-bottom: .7rem;
+    }
+    .hero h1 mark {
+      background: linear-gradient(100deg, var(--green), #a7f3b0);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+    .hero p { color: var(--muted); font-size: 1rem; max-width: 440px; margin: 0 auto; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.4rem;
+    }
+    @media(max-width:720px){ .grid { grid-template-columns: 1fr; } }
+
+    /* ── Cards ── */
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 18px; padding: 1.8rem;
+    }
+    .card-label {
+      font-size: .7rem; letter-spacing: .14em; text-transform: uppercase;
+      color: var(--green); font-weight: 600; margin-bottom: 1.4rem;
+    }
+
+    /* ── Drop zone ── */
+    .drop-zone {
+      border: 1.5px dashed var(--border); border-radius: 12px;
+      padding: 2.5rem 1.5rem; text-align: center; cursor: pointer;
+      transition: border-color .2s, background .2s; position: relative;
+    }
+    .drop-zone:hover, .drop-zone.over {
+      border-color: var(--green-d); background: rgba(94,247,122,.03);
+    }
+    .drop-zone input {
+      position: absolute; inset: 0; opacity: 0; cursor: pointer;
+    }
+    .dz-icon { font-size: 3rem; display: block; margin-bottom: .8rem; }
+    .dz-title { font-weight: 600; margin-bottom: .3rem; }
+    .dz-sub   { font-size: .82rem; color: var(--muted); }
+
+    /* preview */
+    #preview-wrap { display: none; margin-top: 1rem; position: relative; }
+    #preview-img  { width: 100%; border-radius: 10px; max-height: 240px; object-fit: cover; border: 1px solid var(--border); }
+    #clear-btn {
+      position: absolute; top: .5rem; right: .5rem;
+      background: rgba(0,0,0,.7); border: 1px solid var(--border);
+      color: #fff; border-radius: 50%; width: 26px; height: 26px;
+      cursor: pointer; font-size: .85rem; display: flex; align-items: center; justify-content: center;
+    }
+    #clear-btn:hover { background: rgba(255,107,107,.4); }
+
+    #error-box {
+      display: none; margin-top: 1rem;
+      background: rgba(255,107,107,.08); border: 1px solid var(--red);
+      color: var(--red); border-radius: 8px; padding: .75rem 1rem; font-size: .85rem;
+    }
+
+    /* analyse button */
+    #go-btn {
+      width: 100%; margin-top: 1.1rem; padding: .95rem 1rem;
+      background: linear-gradient(135deg, #166534, #15803d);
+      color: #fff; border: none; border-radius: 11px;
+      font-family: var(--font-b); font-size: .95rem; font-weight: 600;
+      cursor: pointer; transition: all .2s;
+      display: flex; align-items: center; justify-content: center; gap: .5rem;
+    }
+    #go-btn:hover:not(:disabled) {
+      transform: translateY(-2px); box-shadow: 0 10px 28px rgba(94,247,122,.18);
+    }
+    #go-btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+    .spin {
+      width: 16px; height: 16px; border: 2px solid rgba(255,255,255,.3);
+      border-top-color: #fff; border-radius: 50%; animation: spin .65s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Results ── */
+    #result-card { display: none; }
+
+    .pred-header {
+      display: flex; align-items: center; gap: .9rem;
+      background: var(--card2); border-radius: 12px;
+      padding: 1.1rem 1.3rem; margin-bottom: 1.2rem;
+      border: 1px solid var(--border);
+    }
+    .pred-circle {
+      width: 13px; height: 13px; border-radius: 50%; flex-shrink: 0;
+    }
+    .pred-name { font-size: 1.1rem; font-weight: 700; }
+    .pred-pct  { font-size: .82rem; color: var(--muted); margin-top: .12rem; }
+
+    /* bars */
+    .bars { display: flex; flex-direction: column; gap: .65rem; margin-bottom: 1.4rem; }
+    .bar-row { display: flex; flex-direction: column; gap: .28rem; }
+    .bar-meta { display: flex; justify-content: space-between; font-size: .78rem; }
+    .bar-name  { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 74%; }
+    .bar-pct   { font-weight: 600; }
+    .bar-track { height: 5px; background: var(--card2); border-radius: 99px; overflow: hidden; }
+    .bar-fill  { height: 100%; border-radius: 99px; width: 0; transition: width .75s cubic-bezier(.4,0,.2,1); }
+
+    /* disease info */
+    .info-box {
+      background: var(--card2); border-radius: 11px;
+      padding: 1.1rem; border: 1px solid var(--border);
+      font-size: .84rem;
+    }
+    .info-row { display: flex; gap: .6rem; margin-bottom: .65rem; }
+    .info-row:last-child { margin-bottom: 0; }
+    .info-lbl { color: var(--muted); min-width: 76px; flex-shrink: 0; }
+    .info-val { font-weight: 500; line-height: 1.45; }
+    .sev-badge {
+      display: inline-block; padding: .15rem .55rem;
+      border-radius: 99px; font-size: .72rem; font-weight: 700;
+    }
+
+    .inf-line { text-align: right; font-size: .72rem; color: var(--muted); margin-top: .75rem; }
+
+    /* ── Batch ── */
+    .full-width { grid-column: 1 / -1; }
+    .batch-drop { position: relative; }
+
+    #batch-list { margin-top: 1rem; display: flex; flex-direction: column; gap: .55rem; }
+    .brow {
+      display: flex; align-items: center; justify-content: space-between;
+      background: var(--card2); border-radius: 9px; padding: .7rem 1rem;
+      font-size: .84rem; animation: pop .35s ease;
+    }
+    .brow-left .bname { font-weight: 600; }
+    .brow-left .bfile { font-size: .75rem; color: var(--muted); margin-top: .1rem; }
+    .brow-right { text-align: right; }
+    .brow-right .bconf { font-weight: 600; }
+    .brow-right .bms   { font-size: .72rem; color: var(--muted); margin-top: .1rem; }
+    @keyframes pop { from{opacity:0;transform:translateY(5px)} to{opacity:1;transform:none} }
+
+    /* ── Footer ── */
+    footer {
+      position: relative; z-index: 5; text-align: center;
+      padding: 1.5rem; font-size: .75rem; color: var(--muted);
+    }
+    footer a { color: var(--green-d); text-decoration: none; }
+  </style>
+</head>
+<body>
+
+<div class="blob blob-1"></div>
+<div class="blob blob-2"></div>
+
+<header>
+  <span class="logo">Cassa<em>Vision</em></span>
+  <span class="badge">CropNet · MobileNetV3</span>
+  <div class="header-right">
+    <div class="pill"><span class="dot" id="api-dot"></span><span id="api-txt">Checking…</span></div>
+    <div class="pill"><span class="dot on"></span><span id="model-txt">TF2 SavedModel</span></div>
+  </div>
+</header>
+
+<div class="page">
+  <div class="hero">
+    <h1>Cassava Leaf Disease<br><mark>Detection</mark></h1>
+    <p>Upload a cassava leaf photo and get instant AI classification — powered by Google's CropNet.</p>
+  </div>
+
+  <div class="grid">
+
+    <!-- ── Upload ── -->
+    <div class="card">
+      <p class="card-label">🔬 Analyse a Leaf</p>
+
+      <div class="drop-zone" id="drop-zone">
+        <input type="file" id="file-in" accept="image/*"/>
+        <span class="dz-icon">🍃</span>
+        <div class="dz-title">Drop leaf image here</div>
+        <div class="dz-sub">or click to browse  ·  JPG / PNG / WebP</div>
+      </div>
+
+      <div id="preview-wrap">
+        <img id="preview-img" src="" alt=""/>
+        <button id="clear-btn">✕</button>
+      </div>
+
+      <div id="error-box"></div>
+
+      <button id="go-btn" disabled>
+        <span>🔍</span> Analyse Leaf
+      </button>
+    </div>
+
+    <!-- ── Results ── -->
+    <div class="card" id="result-card">
+      <p class="card-label">📊 Prediction</p>
+
+      <div class="pred-header">
+        <span class="pred-circle" id="pred-circle"></span>
+        <div>
+          <div class="pred-name" id="pred-name">—</div>
+          <div class="pred-pct"  id="pred-pct">—</div>
+        </div>
+      </div>
+
+      <div class="bars" id="bars"></div>
+
+      <div class="info-box" id="info-box">
+        <div class="info-row"><span class="info-lbl">Severity</span><span class="info-val" id="i-sev">—</span></div>
+        <div class="info-row"><span class="info-lbl">About</span><span class="info-val" id="i-desc">—</span></div>
+        <div class="info-row"><span class="info-lbl">Treatment</span><span class="info-val" id="i-treat">—</span></div>
+      </div>
+
+      <div class="inf-line" id="inf-line"></div>
+    </div>
+
+    <!-- ── Batch ── -->
+    <div class="card full-width">
+      <p class="card-label">📦 Batch Analysis  <span style="font-weight:400;color:var(--muted);text-transform:none;letter-spacing:0">(up to 10 images)</span></p>
+      <div class="drop-zone batch-drop">
+        <input type="file" id="batch-in" accept="image/*" multiple/>
+        <span class="dz-icon">🗂️</span>
+        <div class="dz-title">Select multiple cassava leaf images</div>
+        <div class="dz-sub">Results appear below instantly</div>
+      </div>
+      <div id="batch-list"></div>
+    </div>
+
+  </div><!-- /grid -->
+</div><!-- /page -->
+
+<footer>
+  CassaVision &nbsp;·&nbsp; Google CropNet MobileNetV3 &nbsp;·&nbsp;
+  <a href="http://localhost:8000/docs" target="_blank">FastAPI Docs ↗</a>
+</footer>
+
+<script>
+const API = 'http://localhost:8000';
+
+const SEV_COLORS = { None:'#5ef77a', Medium:'#ffd32a', High:'#ff6b6b', 'Very High':'#ef4444' };
+const CLS_COLORS = {
+  'Cassava Bacterial Blight (CBB)':      '#ff6b6b',
+  'Cassava Brown Streak Disease (CBSD)': '#ff9f43',
+  'Cassava Green Mottle (CGM)':          '#ffd32a',
+  'Cassava Mosaic Disease (CMD)':        '#d39ff8',
+  'Healthy':                             '#5ef77a',
+};
+
+// ── Health poll ──
+async function checkHealth() {
+  try {
+    const r = await fetch(`${API}/health`);
+    const d = await r.json();
+    document.getElementById('api-dot').className = 'dot on';
+    document.getElementById('api-txt').textContent = 'API Online';
+    document.getElementById('model-txt').textContent = 'CropNet · TF ' + d.tf_version;
+  } catch {
+    document.getElementById('api-dot').className = 'dot off';
+    document.getElementById('api-txt').textContent = 'API Offline';
+  }
+}
+checkHealth();
+setInterval(checkHealth, 8000);
+
+// ── Upload ──
+const dropZone  = document.getElementById('drop-zone');
+const fileIn    = document.getElementById('file-in');
+const prevWrap  = document.getElementById('preview-wrap');
+const prevImg   = document.getElementById('preview-img');
+const clearBtn  = document.getElementById('clear-btn');
+const goBtn     = document.getElementById('go-btn');
+const errBox    = document.getElementById('error-box');
+const resultCrd = document.getElementById('result-card');
+let file = null;
+
+dropZone.addEventListener('dragover',  e => { e.preventDefault(); dropZone.classList.add('over'); });
+dropZone.addEventListener('dragleave', ()=> dropZone.classList.remove('over'));
+dropZone.addEventListener('drop',      e => { e.preventDefault(); dropZone.classList.remove('over'); setFile(e.dataTransfer.files[0]); });
+fileIn.addEventListener('change',      e => setFile(e.target.files[0]));
+
+function setFile(f) {
+  if (!f) return;
+  file = f;
+  prevImg.src = URL.createObjectURL(f);
+  prevWrap.style.display = 'block';
+  goBtn.disabled = false;
+  errBox.style.display = 'none';
+}
+
+clearBtn.addEventListener('click', () => {
+  file = null; fileIn.value = '';
+  prevWrap.style.display = 'none'; prevImg.src = '';
+  goBtn.disabled = true; resultCrd.style.display = 'none';
+  errBox.style.display = 'none';
+});
+
+goBtn.addEventListener('click', async () => {
+  if (!file) return;
+  errBox.style.display = 'none';
+  goBtn.disabled = true;
+  goBtn.innerHTML = '<div class="spin"></div> Analysing…';
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const r = await fetch(`${API}/predict`, { method: 'POST', body: fd });
+    if (!r.ok) { const e = await r.json(); throw new Error(e.detail || `HTTP ${r.status}`); }
+    showResult(await r.json());
+  } catch (e) {
+    errBox.style.display = 'block';
+    errBox.textContent = '⚠️ ' + e.message;
+  } finally {
+    goBtn.disabled = false;
+    goBtn.innerHTML = '<span>🔍</span> Analyse Leaf';
+  }
+});
+
+function showResult(d) {
+  resultCrd.style.display = 'block';
+  resultCrd.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+  const color = CLS_COLORS[d.predicted_class] || '#5ef77a';
+  document.getElementById('pred-circle').style.cssText = `background:${color};box-shadow:0 0 8px ${color}`;
+  document.getElementById('pred-name').textContent = d.predicted_class;
+  document.getElementById('pred-pct').textContent  = `Confidence: ${(d.confidence*100).toFixed(2)}%`;
+
+  // Bars
+  const barsEl = document.getElementById('bars');
+  barsEl.innerHTML = '';
+  Object.entries(d.all_probabilities)
+    .sort((a,b) => b[1] - a[1])
+    .forEach(([cls, p]) => {
+      const c = CLS_COLORS[cls] || '#5ef77a';
+      const div = document.createElement('div');
+      div.className = 'bar-row';
+      div.innerHTML = `
+        <div class="bar-meta">
+          <span class="bar-name">${cls}</span>
+          <span class="bar-pct" style="color:${c}">${(p*100).toFixed(2)}%</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" data-w="${(p*100).toFixed(2)}" style="background:${c}"></div>
+        </div>`;
+      barsEl.appendChild(div);
+    });
+  requestAnimationFrame(() => {
+    document.querySelectorAll('.bar-fill').forEach(b => b.style.width = b.dataset.w + '%');
+  });
+
+  // Info
+  const di = d.disease_info || {};
+  const sev = di.severity || '—';
+  const sc  = SEV_COLORS[sev] || '#aaa';
+  document.getElementById('i-sev').innerHTML =
+    `<span class="sev-badge" style="background:${sc}22;color:${sc}">${sev}</span>`;
+  document.getElementById('i-desc').textContent   = di.description || '—';
+  document.getElementById('i-treat').textContent  = di.treatment   || '—';
+  document.getElementById('inf-line').textContent = `⚡ Inference: ${d.inference_time_ms} ms`;
+}
+
+// ── Batch ──
+document.getElementById('batch-in').addEventListener('change', async e => {
+  const files = [...e.target.files].slice(0, 10);
+  if (!files.length) return;
+  const list = document.getElementById('batch-list');
+  list.innerHTML = '<div style="color:var(--muted);font-size:.82rem;padding:.5rem">Processing…</div>';
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f));
+  try {
+    const r = await fetch(`${API}/predict/batch`, { method: 'POST', body: fd });
+    const data = await r.json();
+    list.innerHTML = '';
+    data.results.forEach(res => {
+      const div = document.createElement('div');
+      div.className = 'brow';
+      div.innerHTML = `
+        <div class="brow-left">
+          <div class="bname" style="color:${res.color}">${res.predicted_class}</div>
+          <div class="bfile">${res.filename}</div>
+        </div>
+        <div class="brow-right">
+          <div class="bconf">${(res.confidence*100).toFixed(1)}%</div>
+          <div class="bms">${res.inference_time_ms} ms</div>
+        </div>`;
+      list.appendChild(div);
+    });
+  } catch(e) {
+    list.innerHTML = `<div style="color:var(--red);padding:.5rem">Error: ${e.message}</div>`;
+  }
+});
+</script>
+</body>
+</html>
